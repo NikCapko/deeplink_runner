@@ -6,7 +6,7 @@
 
 **Deeplink Runner** — настольная утилита для запуска Android deeplink'ов через ADB.
 Есть выбор устройства, история запусков, избранное с названиями, импорт/экспорт в JSON.
-Интерфейс на русском языке, тёмная тема в цветах VS Code Dark+.
+Интерфейс на русском языке, тёмная и светлая темы в цветах VS Code Dark+/Light+.
 
 ## Стек
 
@@ -18,10 +18,11 @@
 
 ```
 deeplink_runner_qt.py  # точка входа, UI и логика ADB/данных
-theme.py               # палитра, QPalette и QSS темы VS Code Dark+
+theme.py               # палитры, QPalette и QSS тем VS Code Dark+/Light+, иконки темы
 requirements.txt       # зависимости (PySide6)
 README.md              # описание и инструкции для пользователя
-sample/preview.png     # скриншот интерфейса (обновляйте при заметных изменениях UI)
+sample/preview_dark.png  # скриншот интерфейса, тёмная тема (обновляйте при заметных изменениях UI)
+sample/preview_light.png # скриншот интерфейса, светлая тема
 ```
 
 ## Запуск и проверка
@@ -57,8 +58,10 @@ print('OK')
 
 - **Qt6/PySide6 API**: используйте scoped-enum'ы (`QMessageBox.StandardButton.Yes`,
   `QSizePolicy.Policy.Expanding`), `app.exec()` вместо `exec_()`.
-- **Тема**: все цвета и стили — в `theme.py`. Не хардкодьте цвета в виджетах;
-  для акцентной кнопки используйте `setObjectName("primaryButton")`,
+- **Тема**: все цвета и стили — в `theme.py` (`DARK_COLORS`/`LIGHT_COLORS`),
+  не хардкодьте цвета в виджетах. Переключение — `apply_theme(app, mode)` +
+  `save_theme_mode()`, выбор хранится в `QSettings` (организация/приложение
+  `DeeplinkRunner`). Для акцентной кнопки используйте `setObjectName("primaryButton")`,
   для опасного действия — `setObjectName("dangerButton")`,
   для приглушённого текста — `setObjectName("mutedLabel")`.
 - **UI-тексты** — на русском, в стиле существующих.
@@ -97,14 +100,26 @@ print('OK')
 
 ## Обновление превью
 
-Скриншот `sample/preview.png` делается headless-рендером окна с демо-данными
-(подмените `load_data`/`get_devices_info`), примерно так:
+Скриншоты `sample/preview_dark.png` и `sample/preview_light.png` делаются
+headless-рендером окна с демо-данными (подмените `load_data`/`get_devices_info`
+и `DATA_FILE`), примерно так:
 
 ```python
-window.grab().save("sample/preview.png")
+for mode, filename in (
+    ("dark", "sample/preview_dark.png"),
+    ("light", "sample/preview_light.png"),
+):
+    apply_theme(app, mode)
+    window = m.DeeplinkLauncher(theme_mode=mode)
+    window.show()
+    app.processEvents()
+    window.grab().save(filename)
+    window.close()
+    window.deleteLater()
+    app.processEvents()
 ```
 
-Не коммитьте скриншот с реальными ссылками и серийниками устройств — только демо-данные.
+Не коммитьте скриншоты с реальными ссылками и серийниками устройств — только демо-данные.
 
 ## Git
 

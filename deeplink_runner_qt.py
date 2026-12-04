@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSettings, QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -24,15 +24,22 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QStyle,
+    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from theme import apply_theme
+from theme import apply_theme, theme_icon
 
 APP_NAME = "ADB Deeplink Launcher"
+
+SETTINGS_ORG = "DeeplinkRunner"
+SETTINGS_APP = "DeeplinkRunner"
+
+THEME_DARK = "dark"
+THEME_LIGHT = "light"
 
 NODE_FOLDER = "folder"
 NODE_LINK = "link"
@@ -99,6 +106,15 @@ ADB_PATH = resolve_adb()
 DATA_FILE = os.environ.get("DEEPLINK_RUNNER_DATA_FILE") or os.path.join(
     get_app_data_dir(), "deeplinks.json"
 )
+
+
+def load_theme_mode():
+    mode = QSettings(SETTINGS_ORG, SETTINGS_APP).value("theme", THEME_DARK)
+    return mode if mode in (THEME_DARK, THEME_LIGHT) else THEME_DARK
+
+
+def save_theme_mode(mode):
+    QSettings(SETTINGS_ORG, SETTINGS_APP).setValue("theme", mode)
 
 
 # ---------- ADB ----------
@@ -368,9 +384,12 @@ class FavoritesTree(QTreeWidget):
 
 
 class DeeplinkLauncher(QMainWindow):
-    def __init__(self):
+    def __init__(self, theme_mode=THEME_DARK):
         super().__init__()
 
+        self.theme_mode = (
+            theme_mode if theme_mode in (THEME_DARK, THEME_LIGHT) else THEME_DARK
+        )
         self.adb_path = ADB_PATH
         self.devices = get_devices_info()
         self.data = load_data()
@@ -552,7 +571,46 @@ class DeeplinkLauncher(QMainWindow):
 
         main_layout.addLayout(lists_layout, 1)
 
+        self.init_theme_switch()
         self.update_status()
+
+    # ---------- Theme ----------
+    def init_theme_switch(self):
+        self.theme_button = QToolButton()
+        self.theme_button.setObjectName("themeButton")
+        self.theme_button.setAutoRaise(True)
+        self.theme_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.theme_button.setFixedSize(24, 24)
+        self.theme_button.setIconSize(QSize(18, 18))
+        self.theme_button.clicked.connect(self.toggle_theme)
+        self.statusBar().addPermanentWidget(self.theme_button)
+        self.update_theme_button()
+
+    def update_theme_button(self):
+        if self.theme_mode == THEME_DARK:
+            icon_name = "sun"
+            tooltip = "Включить светлую тему"
+        else:
+            icon_name = "moon"
+            tooltip = "Включить тёмную тему"
+
+        self.theme_button.setIcon(theme_icon(icon_name))
+        self.theme_button.setToolTip(tooltip)
+        self.theme_button.setAccessibleName(tooltip)
+
+    def toggle_theme(self):
+        self.set_theme(
+            THEME_LIGHT if self.theme_mode == THEME_DARK else THEME_DARK
+        )
+
+    def set_theme(self, mode):
+        if mode not in (THEME_DARK, THEME_LIGHT) or mode == self.theme_mode:
+            return
+
+        self.theme_mode = mode
+        apply_theme(QApplication.instance(), mode)
+        save_theme_mode(mode)
+        self.update_theme_button()
 
     # ---------- Devices ----------
     def current_device(self):
@@ -1082,9 +1140,11 @@ class DeeplinkLauncher(QMainWindow):
 # ---------- Run ----------
 def main():
     app = QApplication(sys.argv)
-    apply_theme(app)
 
-    window = DeeplinkLauncher()
+    theme_mode = load_theme_mode()
+    apply_theme(app, theme_mode)
+
+    window = DeeplinkLauncher(theme_mode=theme_mode)
     window.show()
 
     sys.exit(app.exec())

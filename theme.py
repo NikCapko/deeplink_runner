@@ -1,12 +1,13 @@
-"""Тёмная тема в цветах VS Code Dark+ для приложения."""
+"""Темы приложения в цветах VS Code Dark+ / Light+."""
 
+import math
 from string import Template
 
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QApplication
 
-# Палитра, повторяющая основные цвета VS Code Dark+
-COLORS = {
+DARK_COLORS = {
     "bg": "#1e1e1e",  # редактор
     "sidebar": "#252526",  # боковая панель
     "panel": "#2d2d30",
@@ -20,14 +21,52 @@ COLORS = {
     "button": "#0e639c",
     "button_hover": "#1177bb",
     "button_pressed": "#0a4d7a",
+    "button_hover_bg": "#3a3d41",
     "selection": "#094771",
     "hover": "#2a2d2e",
     "scrollbar": "#424242",
     "scrollbar_hover": "#4f4f4f",
     "danger": "#f48771",
+    "danger_hover_bg": "#4b2a2a",
+    "danger_hover_border": "#6b3333",
+    "disabled_fg": "#6b6b6b",
+    "status_fg": "#ffffff",
+    "on_accent": "#ffffff",
 }
 
-_QSS = Template(
+LIGHT_COLORS = {
+    "bg": "#ffffff",  # редактор
+    "sidebar": "#f3f3f3",  # боковая панель
+    "panel": "#e7e7e7",
+    "input": "#ffffff",
+    "border": "#cecece",
+    "border_light": "#b0b0b0",
+    "fg": "#1f1f1f",
+    "fg_bright": "#000000",
+    "fg_muted": "#6f6f6f",
+    "accent": "#007acc",
+    "button": "#007acc",
+    "button_hover": "#0062a3",
+    "button_pressed": "#005a9e",
+    "button_hover_bg": "#e5e5e5",
+    "selection": "#0060c0",
+    "hover": "#e8e8e8",
+    "scrollbar": "#c1c1c1",
+    "scrollbar_hover": "#a8a8a8",
+    "danger": "#cd3131",
+    "danger_hover_bg": "#fde7e9",
+    "danger_hover_border": "#f0b8bc",
+    "disabled_fg": "#a0a0a0",
+    "status_fg": "#ffffff",
+    "on_accent": "#ffffff",
+}
+
+THEMES = {
+    "dark": DARK_COLORS,
+    "light": LIGHT_COLORS,
+}
+
+_QSS_TEMPLATE = Template(
     """
 QWidget {
     background-color: $bg;
@@ -81,7 +120,7 @@ QPushButton {
 }
 
 QPushButton:hover {
-    background-color: #3a3d41;
+    background-color: $button_hover_bg;
     border-color: $border_light;
 }
 
@@ -90,7 +129,7 @@ QPushButton:pressed {
 }
 
 QPushButton:disabled {
-    color: #6b6b6b;
+    color: $disabled_fg;
     background-color: $panel;
     border-color: $border;
 }
@@ -98,7 +137,7 @@ QPushButton:disabled {
 QPushButton#primaryButton {
     background-color: $button;
     border: 1px solid $button;
-    color: #ffffff;
+    color: $on_accent;
     font-weight: 600;
 }
 
@@ -116,8 +155,8 @@ QPushButton#dangerButton {
 }
 
 QPushButton#dangerButton:hover {
-    background-color: #4b2a2a;
-    border-color: #6b3333;
+    background-color: $danger_hover_bg;
+    border-color: $danger_hover_border;
 }
 
 QLineEdit, QComboBox {
@@ -126,7 +165,7 @@ QLineEdit, QComboBox {
     border-radius: 3px;
     padding: 6px 8px;
     selection-background-color: $selection;
-    selection-color: #ffffff;
+    selection-color: $on_accent;
 }
 
 QLineEdit:focus, QComboBox:focus {
@@ -151,7 +190,7 @@ QComboBox QAbstractItemView {
     background-color: $panel;
     border: 1px solid $border_light;
     selection-background-color: $selection;
-    selection-color: #ffffff;
+    selection-color: $on_accent;
     outline: 0;
 }
 
@@ -174,7 +213,7 @@ QListWidget::item:hover {
 
 QListWidget::item:selected {
     background-color: $selection;
-    color: #ffffff;
+    color: $on_accent;
 }
 
 QTreeWidget {
@@ -197,7 +236,7 @@ QTreeWidget::item:hover {
 
 QTreeWidget::item:selected {
     background-color: $selection;
-    color: #ffffff;
+    color: $on_accent;
 }
 
 QTreeWidget::branch {
@@ -267,12 +306,12 @@ QMenu::item {
 
 QMenu::item:selected {
     background-color: $selection;
-    color: #ffffff;
+    color: $on_accent;
 }
 
 QStatusBar {
     background-color: $accent;
-    color: #ffffff;
+    color: $status_fg;
 }
 
 QStatusBar::item {
@@ -280,35 +319,55 @@ QStatusBar::item {
 }
 
 QStatusBar QLabel {
-    color: #ffffff;
+    color: $status_fg;
     background: transparent;
 }
+
+QToolButton#themeButton {
+    background: transparent;
+    border: none;
+    border-radius: 3px;
+    padding: 2px;
+}
+
+QToolButton#themeButton:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+}
+
+QToolButton#themeButton:pressed {
+    background-color: rgba(255, 255, 255, 0.28);
+}
 """
-).substitute(COLORS)
+)
+
+_QSS_BY_MODE = {
+    mode: _QSS_TEMPLATE.substitute(colors) for mode, colors in THEMES.items()
+}
 
 
-def _build_palette() -> QPalette:
+def _build_palette(colors) -> QPalette:
     palette = QPalette()
-    bg = QColor(COLORS["bg"])
-    sidebar = QColor(COLORS["sidebar"])
-    fg = QColor(COLORS["fg"])
-    muted = QColor(COLORS["fg_muted"])
-    accent = QColor(COLORS["accent"])
-    selection = QColor(COLORS["selection"])
+    bg = QColor(colors["bg"])
+    sidebar = QColor(colors["sidebar"])
+    fg = QColor(colors["fg"])
+    muted = QColor(colors["fg_muted"])
+    accent = QColor(colors["accent"])
+    selection = QColor(colors["selection"])
+    on_accent = QColor(colors["on_accent"])
 
     palette.setColor(QPalette.ColorRole.Window, bg)
     palette.setColor(QPalette.ColorRole.WindowText, fg)
-    palette.setColor(QPalette.ColorRole.Base, QColor(COLORS["input"]))
+    palette.setColor(QPalette.ColorRole.Base, QColor(colors["input"]))
     palette.setColor(QPalette.ColorRole.AlternateBase, sidebar)
     palette.setColor(QPalette.ColorRole.ToolTipBase, sidebar)
     palette.setColor(QPalette.ColorRole.ToolTipText, fg)
     palette.setColor(QPalette.ColorRole.Text, fg)
-    palette.setColor(QPalette.ColorRole.Button, QColor(COLORS["input"]))
+    palette.setColor(QPalette.ColorRole.Button, QColor(colors["input"]))
     palette.setColor(QPalette.ColorRole.ButtonText, fg)
-    palette.setColor(QPalette.ColorRole.BrightText, QColor("#ffffff"))
+    palette.setColor(QPalette.ColorRole.BrightText, on_accent)
     palette.setColor(QPalette.ColorRole.Link, accent)
     palette.setColor(QPalette.ColorRole.Highlight, selection)
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+    palette.setColor(QPalette.ColorRole.HighlightedText, on_accent)
     palette.setColor(QPalette.ColorRole.PlaceholderText, muted)
 
     for role in (
@@ -316,13 +375,71 @@ def _build_palette() -> QPalette:
         QPalette.ColorRole.Text,
         QPalette.ColorRole.ButtonText,
     ):
-        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor("#6b6b6b"))
+        palette.setColor(
+            QPalette.ColorGroup.Disabled, role, QColor(colors["disabled_fg"])
+        )
 
     return palette
 
 
-def apply_theme(app: QApplication) -> None:
-    """Применяет Fusion-стиль, палитру и QSS тёмной темы VS Code."""
+def theme_icon(kind: str, size: int = 32, color: str = "#ffffff") -> QIcon:
+    """Рисует иконку солнца или луны для переключателя темы."""
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(color))
+
+    center = size / 2
+
+    if kind == "sun":
+        painter.drawEllipse(QPointF(center, center), size * 0.15, size * 0.15)
+
+        pen = QPen(
+            QColor(color),
+            max(1.5, size * 0.07),
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+        )
+        painter.setPen(pen)
+
+        for angle in range(0, 360, 45):
+            radians = math.radians(angle)
+            inner = size * 0.25
+            outer = size * 0.36
+            painter.drawLine(
+                QPointF(
+                    center + math.cos(radians) * inner,
+                    center + math.sin(radians) * inner,
+                ),
+                QPointF(
+                    center + math.cos(radians) * outer,
+                    center + math.sin(radians) * outer,
+                ),
+            )
+    else:
+        painter.drawEllipse(
+            QPointF(center - size * 0.04, center), size * 0.30, size * 0.30
+        )
+        painter.setCompositionMode(
+            QPainter.CompositionMode.CompositionMode_Clear
+        )
+        painter.drawEllipse(
+            QPointF(center + size * 0.14, center - size * 0.10),
+            size * 0.28,
+            size * 0.28,
+        )
+
+    painter.end()
+    return QIcon(pixmap)
+
+
+def apply_theme(app: QApplication, mode: str = "dark") -> None:
+    """Применяет Fusion-стиль, палитру и QSS выбранной темы."""
+    colors = THEMES.get(mode, DARK_COLORS)
+
     app.setStyle("Fusion")
-    app.setPalette(_build_palette())
-    app.setStyleSheet(_QSS)
+    app.setPalette(_build_palette(colors))
+    app.setStyleSheet(_QSS_BY_MODE.get(mode, _QSS_BY_MODE["dark"]))
