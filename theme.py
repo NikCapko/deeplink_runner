@@ -177,6 +177,33 @@ QListWidget::item:selected {
     color: #ffffff;
 }
 
+QTreeWidget {
+    background-color: $sidebar;
+    border: 1px solid $border;
+    border-radius: 3px;
+    padding: 4px;
+    outline: 0;
+    show-decoration-selected: 1;
+}
+
+QTreeWidget::item {
+    padding: 4px 2px;
+    border-radius: 3px;
+}
+
+QTreeWidget::item:hover {
+    background-color: $hover;
+}
+
+QTreeWidget::item:selected {
+    background-color: $selection;
+    color: #ffffff;
+}
+
+QTreeWidget::branch {
+    background: transparent;
+}
+
 QScrollBar:vertical {
     background: transparent;
     width: 12px;

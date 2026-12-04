@@ -6,7 +6,9 @@ import shutil
 import subprocess
 import sys
 
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QComboBox,
     QFileDialog,
@@ -17,9 +19,13 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSizePolicy,
+    QStyle,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -27,6 +33,14 @@ from PySide6.QtWidgets import (
 from theme import apply_theme
 
 APP_NAME = "ADB Deeplink Launcher"
+
+NODE_FOLDER = "folder"
+NODE_LINK = "link"
+NESTED_LINK_PREFIX = "|_ "
+
+ROLE_NODE_TYPE = Qt.ItemDataRole.UserRole
+ROLE_NAME = Qt.ItemDataRole.UserRole + 1
+ROLE_DEEPLINK = Qt.ItemDataRole.UserRole + 2
 
 
 def resolve_adb():
@@ -82,7 +96,9 @@ def get_app_data_dir():
 
 
 ADB_PATH = resolve_adb()
-DATA_FILE = os.path.join(get_app_data_dir(), "deeplinks.json")
+DATA_FILE = os.environ.get("DEEPLINK_RUNNER_DATA_FILE") or os.path.join(
+    get_app_data_dir(), "deeplinks.json"
+)
 
 
 # ---------- ADB ----------
@@ -160,25 +176,91 @@ def run_deeplink(device, deeplink):
 
 
 # ---------- Data ----------
+def make_link_node(name, deeplink):
+    return {
+        "type": NODE_LINK,
+        "name": str(name or "").strip() or deeplink,
+        "deeplink": deeplink,
+    }
+
+
+def normalize_favorites(raw):
+    """Приводит избранное к формату v2 (папки + ссылки).
+
+    Поддерживает старый плоский формат: [{"name": ..., "deeplink": ...}].
+    """
+    favorites = []
+
+    if not isinstance(raw, list):
+        return favorites
+
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+
+        if item.get("type") == NODE_FOLDER or "children" in item:
+            name = str(item.get("name") or "").strip() or "Без названия"
+            children = []
+
+            for child in item.get("children", []):
+                if not isinstance(child, dict):
+                    continue
+
+                deeplink = str(child.get("deeplink") or "").strip()
+                if deeplink:
+                    children.append(
+                        make_link_node(child.get("name", ""), deeplink)
+                    )
+
+            favorites.append(
+                {
+                    "type": NODE_FOLDER,
+                    "name": name,
+                    "expanded": bool(item.get("expanded", True)),
+                    "children": children,
+                }
+            )
+            continue
+
+        deeplink = str(item.get("deeplink") or "").strip()
+        if deeplink:
+            favorites.append(make_link_node(item.get("name", ""), deeplink))
+
+    return favorites
+
+
+def empty_data():
+    return {"version": 2, "history": [], "favorites": []}
+
+
 def load_data():
     if not os.path.exists(DATA_FILE):
-        return {"history": [], "favorites": []}
+        return empty_data()
 
     try:
         with open(DATA_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
     except Exception:
-        return {"history": [], "favorites": []}
+        return empty_data()
 
     if not isinstance(data, dict):
-        return {"history": [], "favorites": []}
+        return empty_data()
 
-    data.setdefault("history", [])
-    data.setdefault("favorites", [])
+    data["history"] = [
+        link for link in data.get("history", []) if isinstance(link, str)
+    ]
+    data["favorites"] = normalize_favorites(data.get("favorites", []))
+    data["version"] = 2
     return data
 
 
 def save_data(data):
+    try:
+        if os.path.exists(DATA_FILE):
+            shutil.copy2(DATA_FILE, DATA_FILE + ".bak")
+    except Exception:
+        pass
+
     try:
         with open(DATA_FILE, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
@@ -189,6 +271,102 @@ def save_data(data):
 
 
 # ---------- UI ----------
+class FavoritesTree(QTreeWidget):
+    """Дерево избранного: папки (один уровень) и ссылки."""
+
+    orderChanged = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.setHeaderHidden(True)
+        self.setColumnCount(1)
+        self.setIndentation(14)
+        self.setUniformRowHeights(True)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+
+    @staticmethod
+    def is_folder(item):
+        return item is not None and item.data(0, ROLE_NODE_TYPE) == NODE_FOLDER
+
+    @staticmethod
+    def is_link(item):
+        return item is not None and item.data(0, ROLE_NODE_TYPE) == NODE_LINK
+
+    def insert_folder_item(self, item):
+        """Вставляет папку в конец блока папок (до ссылок)."""
+        root = self.invisibleRootItem()
+        folders = sum(
+            1 for index in range(root.childCount()) if self.is_folder(root.child(index))
+        )
+        self.insertTopLevelItem(folders, item)
+
+    def enforce_root_order(self):
+        """Держит папки выше ссылок, сохраняя порядок внутри групп."""
+        root = self.invisibleRootItem()
+        items = [root.child(index) for index in range(root.childCount())]
+        ordered = [item for item in items if self.is_folder(item)]
+        ordered += [item for item in items if self.is_link(item)]
+
+        if items == ordered:
+            return False
+
+        expanded = [
+            (item, item.isExpanded()) for item in ordered if self.is_folder(item)
+        ]
+        current = self.currentItem()
+
+        self.blockSignals(True)
+        try:
+            for item in ordered:
+                root.removeChild(item)
+            for item in ordered:
+                root.addChild(item)
+
+            for item, state in expanded:
+                item.setExpanded(state)
+            if current is not None:
+                self.setCurrentItem(current)
+        finally:
+            self.blockSignals(False)
+
+        return True
+
+    def dropEvent(self, event):
+        target = self.itemAt(event.position().toPoint())
+        dragged = self.currentItem()
+
+        if dragged is None:
+            event.ignore()
+            return
+
+        position = self.dropIndicatorPosition()
+        on_item = (
+            position == QAbstractItemView.DropIndicatorPosition.OnItem
+        )
+
+        if self.is_folder(dragged):
+            # Папки живут только в корне и не вкладываются друг в друга.
+            if target is not None and (target.parent() is not None or on_item):
+                event.ignore()
+                return
+        else:
+            # Ссылку нельзя сделать дочерней для другой ссылки.
+            if target is not None and on_item and not self.is_folder(target):
+                event.ignore()
+                return
+
+        super().dropEvent(event)
+
+        self.enforce_root_order()
+        self.orderChanged.emit()
+
+
 class DeeplinkLauncher(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -196,6 +374,7 @@ class DeeplinkLauncher(QMainWindow):
         self.adb_path = ADB_PATH
         self.devices = get_devices_info()
         self.data = load_data()
+        self._loading_favorites = False
 
         self.setWindowTitle(APP_NAME)
         self.resize(960, 620)
@@ -317,12 +496,31 @@ class DeeplinkLauncher(QMainWindow):
         favorites_layout = QVBoxLayout(favorites_box)
         favorites_layout.setSpacing(8)
 
-        self.favorites_list = QListWidget()
-        self.favorites_list.itemDoubleClicked.connect(self.launch_from_favorite)
-        self.favorites_list.itemClicked.connect(self.fill_from_favorite)
+        self.favorites_tree = FavoritesTree()
+        self.favorites_tree.setToolTip(
+            "Клик по папке — свернуть или развернуть.\n"
+            "Двойной клик по ссылке — запустить."
+        )
+        self.favorites_tree.itemDoubleClicked.connect(self.launch_from_favorite)
+        self.favorites_tree.itemClicked.connect(self.fill_from_favorite)
+        self.favorites_tree.itemExpanded.connect(
+            self.on_favorite_expansion_changed
+        )
+        self.favorites_tree.itemCollapsed.connect(
+            self.on_favorite_expansion_changed
+        )
+        self.favorites_tree.orderChanged.connect(self.persist_favorites)
+        self.favorites_tree.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu
+        )
+        self.favorites_tree.customContextMenuRequested.connect(
+            self.show_favorites_menu
+        )
+        self.populate_favorites()
 
-        for fav in self.data["favorites"]:
-            self.favorites_list.addItem(self.format_favorite(fav))
+        create_folder_btn = QPushButton("Новая папка")
+        create_folder_btn.setToolTip("Создать папку в корне избранного")
+        create_folder_btn.clicked.connect(self.create_folder)
 
         rename_btn = QPushButton("Переименовать")
         rename_btn.clicked.connect(self.rename_favorite)
@@ -334,15 +532,20 @@ class DeeplinkLauncher(QMainWindow):
         clear_btn.setObjectName("dangerButton")
         clear_btn.clicked.connect(self.clear_favorite)
 
-        favorites_layout.addWidget(self.favorites_list)
+        favorites_layout.addWidget(self.favorites_tree)
 
-        fav_buttons_layout = QHBoxLayout()
-        fav_buttons_layout.setSpacing(8)
-        fav_buttons_layout.addWidget(rename_btn)
-        fav_buttons_layout.addWidget(delete_btn)
-        fav_buttons_layout.addWidget(clear_btn)
+        fav_buttons_top = QHBoxLayout()
+        fav_buttons_top.setSpacing(8)
+        fav_buttons_top.addWidget(create_folder_btn)
+        fav_buttons_top.addWidget(rename_btn)
 
-        favorites_layout.addLayout(fav_buttons_layout)
+        fav_buttons_bottom = QHBoxLayout()
+        fav_buttons_bottom.setSpacing(8)
+        fav_buttons_bottom.addWidget(delete_btn)
+        fav_buttons_bottom.addWidget(clear_btn)
+
+        favorites_layout.addLayout(fav_buttons_top)
+        favorites_layout.addLayout(fav_buttons_bottom)
 
         lists_layout.addWidget(history_box)
         lists_layout.addWidget(favorites_box)
@@ -440,68 +643,256 @@ class DeeplinkLauncher(QMainWindow):
             self.history_list.insertItem(0, deeplink)
             save_data(self.data)
 
+    # ---------- Favorites ----------
+    def populate_favorites(self):
+        self._loading_favorites = True
+        try:
+            self.favorites_tree.clear()
+            for node in self.data.get("favorites", []):
+                item = self.make_tree_item(node)
+                self.favorites_tree.addTopLevelItem(item)
+                if self.favorites_tree.is_folder(item):
+                    item.setExpanded(bool(node.get("expanded", True)))
+            self.favorites_tree.enforce_root_order()
+        finally:
+            self._loading_favorites = False
+
+    def make_tree_item(self, node, nested=False):
+        if node.get("type") == NODE_FOLDER:
+            name = node.get("name") or "Без названия"
+            item = QTreeWidgetItem([name])
+            item.setData(0, ROLE_NODE_TYPE, NODE_FOLDER)
+            item.setData(0, ROLE_NAME, name)
+            item.setIcon(
+                0, self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+            )
+
+            font = item.font(0)
+            font.setBold(True)
+            item.setFont(0, font)
+
+            item.setFlags(
+                Qt.ItemFlag.ItemIsEnabled
+                | Qt.ItemFlag.ItemIsSelectable
+                | Qt.ItemFlag.ItemIsDragEnabled
+                | Qt.ItemFlag.ItemIsDropEnabled
+            )
+
+            for child in node.get("children", []):
+                if child.get("type") == NODE_LINK and child.get("deeplink"):
+                    item.addChild(self.make_tree_item(child, nested=True))
+
+            return item
+
+        deeplink = node.get("deeplink", "")
+        name = node.get("name") or deeplink
+        item = QTreeWidgetItem(
+            [
+                self.format_favorite(
+                    {"name": name, "deeplink": deeplink}, nested=nested
+                )
+            ]
+        )
+        item.setData(0, ROLE_NODE_TYPE, NODE_LINK)
+        item.setData(0, ROLE_NAME, name)
+        item.setData(0, ROLE_DEEPLINK, deeplink)
+        item.setFlags(
+            Qt.ItemFlag.ItemIsEnabled
+            | Qt.ItemFlag.ItemIsSelectable
+            | Qt.ItemFlag.ItemIsDragEnabled
+        )
+        return item
+
+    @staticmethod
+    def node_from_item(item):
+        if FavoritesTree.is_folder(item):
+            children = []
+            for index in range(item.childCount()):
+                child = item.child(index)
+                if not FavoritesTree.is_link(child):
+                    continue
+                deeplink = child.data(0, ROLE_DEEPLINK)
+                if deeplink:
+                    children.append(
+                        make_link_node(child.data(0, ROLE_NAME), deeplink)
+                    )
+
+            return {
+                "type": NODE_FOLDER,
+                "name": item.data(0, ROLE_NAME) or item.text(0),
+                "expanded": item.isExpanded() or item.childCount() == 0,
+                "children": children,
+            }
+
+        return make_link_node(
+            item.data(0, ROLE_NAME), item.data(0, ROLE_DEEPLINK) or ""
+        )
+
+    def collect_favorites(self):
+        root = self.favorites_tree.invisibleRootItem()
+        return [
+            self.node_from_item(root.child(index))
+            for index in range(root.childCount())
+        ]
+
+    def persist_favorites(self):
+        self.update_favorite_labels()
+        self.data["favorites"] = self.collect_favorites()
+        self.data["version"] = 2
+        save_data(self.data)
+
+    def on_favorite_expansion_changed(self, item):
+        if self._loading_favorites:
+            return
+        if not self.favorites_tree.is_folder(item):
+            return
+        self.persist_favorites()
+
+    def update_favorite_labels(self):
+        root = self.favorites_tree.invisibleRootItem()
+        for index in range(root.childCount()):
+            item = root.child(index)
+            if self.favorites_tree.is_folder(item):
+                for child_index in range(item.childCount()):
+                    child = item.child(child_index)
+                    if self.favorites_tree.is_link(child):
+                        self.set_link_label(child, nested=True)
+            elif self.favorites_tree.is_link(item):
+                self.set_link_label(item, nested=False)
+
+    def set_link_label(self, item, nested):
+        name = item.data(0, ROLE_NAME) or item.data(0, ROLE_DEEPLINK) or ""
+        deeplink = item.data(0, ROLE_DEEPLINK) or ""
+        item.setText(
+            0,
+            self.format_favorite(
+                {"name": name, "deeplink": deeplink}, nested=nested
+            ),
+        )
+
+    def create_folder(self):
+        name, ok = QInputDialog.getText(self, "Новая папка", "Название папки:")
+        if not ok or not name.strip():
+            return
+
+        node = {"type": NODE_FOLDER, "name": name.strip(), "children": []}
+        item = self.make_tree_item(node)
+        self.favorites_tree.insert_folder_item(item)
+        self._loading_favorites = True
+        try:
+            item.setExpanded(True)
+        finally:
+            self._loading_favorites = False
+        self.favorites_tree.setCurrentItem(item)
+        self.favorites_tree.scrollToItem(item)
+        self.persist_favorites()
+
     def add_to_favorites(self):
         deeplink = self.deeplink_input.text().strip()
         if not deeplink:
             return
 
         name, ok = QInputDialog.getText(self, "Название", "Введите название:")
-        if not ok or not name:
+        if not ok or not name.strip():
             return
 
-        fav = {"name": name, "deeplink": deeplink}
-        self.data["favorites"].append(fav)
-        self.favorites_list.addItem(self.format_favorite(fav))
-        save_data(self.data)
+        node = make_link_node(name, deeplink)
+        item = self.make_tree_item(node)
+        self.favorites_tree.addTopLevelItem(item)
+        self.favorites_tree.setCurrentItem(item)
+        self.favorites_tree.scrollToItem(item)
+        self.persist_favorites()
 
     def rename_favorite(self):
-        row = self.favorites_list.currentRow()
-        if row < 0:
+        item = self.favorites_tree.currentItem()
+        if item is None:
             return
 
-        fav = self.data["favorites"][row]
-
+        old_name = item.data(0, ROLE_NAME) or item.text(0)
         new_name, ok = QInputDialog.getText(
-            self, "Переименовать", "Новое название:", text=fav["name"]
+            self, "Переименовать", "Новое название:", text=old_name
         )
-        if not ok or not new_name:
+        if not ok or not new_name.strip():
             return
 
-        fav["name"] = new_name
-        self.favorites_list.item(row).setText(self.format_favorite(fav))
-        save_data(self.data)
+        new_name = new_name.strip()
+        item.setData(0, ROLE_NAME, new_name)
+
+        if self.favorites_tree.is_folder(item):
+            item.setText(0, new_name)
+        else:
+            self.set_link_label(item, nested=item.parent() is not None)
+
+        self.persist_favorites()
 
     def delete_favorite(self):
-        row = self.favorites_list.currentRow()
-        if row < 0:
+        item = self.favorites_tree.currentItem()
+        if item is None:
             return
 
-        fav = self.data["favorites"][row]
+        name = item.data(0, ROLE_NAME) or item.text(0)
+
+        if self.favorites_tree.is_folder(item):
+            count = item.childCount()
+            text = f"Удалить папку:\n\n{name}?"
+            if count:
+                text += f"\n\nВместе со ссылками внутри: {count}"
+        else:
+            text = f"Удалить избранное:\n\n{name}?"
 
         reply = QMessageBox.question(
             self,
             "Удалить",
-            f"Удалить избранное:\n\n{fav['name']}?",
+            text,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
 
-        if reply == QMessageBox.StandardButton.Yes:
-            del self.data["favorites"][row]
-            self.favorites_list.takeItem(row)
-            save_data(self.data)
+        parent = item.parent()
+        if parent is not None:
+            parent.removeChild(item)
+        else:
+            index = self.favorites_tree.indexOfTopLevelItem(item)
+            if index >= 0:
+                self.favorites_tree.takeTopLevelItem(index)
+
+        self.persist_favorites()
 
     def clear_favorite(self):
+        if not self.favorites_tree.topLevelItemCount():
+            return
+
         reply = QMessageBox.question(
             self,
             "Удалить",
-            "Удалить все диплинки из избранного?",
+            "Удалить все диплинки и папки из избранного?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
 
         if reply == QMessageBox.StandardButton.Yes:
-            self.data["favorites"].clear()
-            self.favorites_list.clear()
-            save_data(self.data)
+            self.favorites_tree.clear()
+            self.persist_favorites()
+
+    def show_favorites_menu(self, pos):
+        item = self.favorites_tree.itemAt(pos)
+        menu = QMenu(self)
+
+        if item is None:
+            menu.addAction("Новая папка", self.create_folder)
+        else:
+            self.favorites_tree.setCurrentItem(item)
+
+            if self.favorites_tree.is_link(item):
+                menu.addAction(
+                    "Запустить", lambda: self.launch_from_favorite(item)
+                )
+                menu.addSeparator()
+
+            menu.addAction("Переименовать", self.rename_favorite)
+            menu.addAction("Удалить", self.delete_favorite)
+
+        menu.exec(self.favorites_tree.viewport().mapToGlobal(pos))
 
     def clear_history(self):
         if not self.data["history"]:
@@ -527,21 +918,28 @@ class DeeplinkLauncher(QMainWindow):
         self.launch()
 
     def launch_from_favorite(self, item):
-        row = self.favorites_list.row(item)
-        if row < 0:
+        if not self.favorites_tree.is_link(item):
             return
-        self.deeplink_input.setText(self.data["favorites"][row]["deeplink"])
+        deeplink = item.data(0, ROLE_DEEPLINK)
+        if not deeplink:
+            return
+        self.deeplink_input.setText(deeplink)
         self.launch()
 
     def fill_from_favorite(self, item):
-        row = self.favorites_list.row(item)
-        if row < 0:
+        if self.favorites_tree.is_folder(item):
+            item.setExpanded(not item.isExpanded())
             return
-        self.deeplink_input.setText(self.data["favorites"][row]["deeplink"])
+        if not self.favorites_tree.is_link(item):
+            return
+        deeplink = item.data(0, ROLE_DEEPLINK)
+        if deeplink:
+            self.deeplink_input.setText(deeplink)
 
     @staticmethod
-    def format_favorite(fav):
-        return f"{fav['name']}  →  {fav['deeplink']}"
+    def format_favorite(fav, nested=False):
+        prefix = NESTED_LINK_PREFIX if nested else ""
+        return f"{prefix}{fav['name']}  →  {fav['deeplink']}"
 
     @staticmethod
     def format_device(device):
@@ -556,9 +954,9 @@ class DeeplinkLauncher(QMainWindow):
             return
 
         export_data = {
-            "version": 1,
+            "version": 2,
             "history": self.data.get("history", []),
-            "favorites": self.data.get("favorites", []),
+            "favorites": self.collect_favorites(),
         }
 
         try:
@@ -591,27 +989,93 @@ class DeeplinkLauncher(QMainWindow):
             QMessageBox.critical(self, "Ошибка", "Некорректный формат файла")
             return
 
-        # --- merge ---
-        added_fav = 0
-        for fav in imported.get("favorites", []):
-            if fav not in self.data["favorites"]:
-                self.data["favorites"].append(fav)
-                self.favorites_list.addItem(self.format_favorite(fav))
-                added_fav += 1
+        imported_favorites = normalize_favorites(imported.get("favorites", []))
 
-        added_hist = 0
+        # --- merge favorites ---
+        existing_links = set()
+        existing_folders = {}
+        root = self.favorites_tree.invisibleRootItem()
+
+        for index in range(root.childCount()):
+            item = root.child(index)
+            if self.favorites_tree.is_folder(item):
+                existing_folders[item.data(0, ROLE_NAME) or item.text(0)] = item
+                for child_index in range(item.childCount()):
+                    child = item.child(child_index)
+                    if self.favorites_tree.is_link(child):
+                        existing_links.add(
+                            (
+                                child.data(0, ROLE_NAME),
+                                child.data(0, ROLE_DEEPLINK),
+                            )
+                        )
+            elif self.favorites_tree.is_link(item):
+                existing_links.add(
+                    (item.data(0, ROLE_NAME), item.data(0, ROLE_DEEPLINK))
+                )
+
+        added_links = 0
+        added_folders = 0
+
+        for node in imported_favorites:
+            if node["type"] == NODE_FOLDER:
+                folder_item = existing_folders.get(node["name"])
+                created = folder_item is None
+
+                if created:
+                    folder_item = self.make_tree_item(
+                        {"type": NODE_FOLDER, "name": node["name"], "children": []}
+                    )
+                    self.favorites_tree.insert_folder_item(folder_item)
+                    existing_folders[node["name"]] = folder_item
+                    added_folders += 1
+
+                for link in node.get("children", []):
+                    key = (link["name"], link["deeplink"])
+                    if key in existing_links:
+                        continue
+                    folder_item.addChild(self.make_tree_item(link, nested=True))
+                    existing_links.add(key)
+                    added_links += 1
+
+                if created:
+                    self._loading_favorites = True
+                    try:
+                        folder_item.setExpanded(
+                            bool(node.get("expanded", True))
+                        )
+                    finally:
+                        self._loading_favorites = False
+                continue
+
+            key = (node["name"], node["deeplink"])
+            if key in existing_links:
+                continue
+
+            self.favorites_tree.addTopLevelItem(self.make_tree_item(node))
+            existing_links.add(key)
+            added_links += 1
+
+        self.favorites_tree.enforce_root_order()
+        self.persist_favorites()
+
+        # --- merge history ---
+        added_history = 0
         for link in imported.get("history", []):
-            if link not in self.data["history"]:
+            if isinstance(link, str) and link not in self.data["history"]:
                 self.data["history"].append(link)
                 self.history_list.addItem(link)
-                added_hist += 1
+                added_history += 1
 
         save_data(self.data)
 
         QMessageBox.information(
             self,
             "Импорт завершён",
-            f"Добавлено:\n• Избранное: {added_fav}\n• История: {added_hist}",
+            "Добавлено:\n"
+            f"• Ссылок: {added_links}\n"
+            f"• Папок: {added_folders}\n"
+            f"• История: {added_history}",
         )
 
 
