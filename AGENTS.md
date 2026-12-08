@@ -12,13 +12,16 @@
 
 - Python 3.9+
 - **PySide6** (Qt 6). Проект переведён с PyQt5 — не возвращайте PyQt5/PyQt6 и не смешивайте биндинги.
-- Сборка: PyInstaller (`deeplink_runner_qt.spec`, файл в `.gitignore`, но используется локально).
+- Сборка: PyInstaller через `build.py` (кроссплатформенная обёртка, запускается
+  на целевой ОС). Spec-файл генерируется автоматически в `build/pyinstaller/`
+  и не коммитится (`*.spec` в `.gitignore`).
 
 ## Структура
 
 ```
 deeplink_runner_qt.py  # точка входа, UI и логика ADB/данных
 theme.py               # палитры, QPalette и QSS тем VS Code Dark+/Light+, иконки темы
+build.py               # сборка через PyInstaller под macOS/Windows/Linux
 requirements.txt       # зависимости (PySide6)
 README.md              # описание и инструкции для пользователя
 sample/preview_dark.png  # скриншот интерфейса, тёмная тема (обновляйте при заметных изменениях UI)

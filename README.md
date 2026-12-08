@@ -75,6 +75,26 @@ python deeplink_runner_qt.py
 
 ## Сборка
 
+Для сборки используется `build.py` (обёртка над PyInstaller). PyInstaller
+не умеет кросс-компиляцию, поэтому скрипт запускается на каждой целевой ОС:
+
 ```bash
-pyinstaller deeplink_runner_qt.spec
+pip install pyinstaller   # или: python build.py --install-deps
+
+python build.py           # сборка под текущую ОС в dist/
+python build.py --onefile # один файл вместо папки
+python build.py --zip     # дополнительно zip-архив для раздачи
+python build.py --console # с консолью (для отладки)
+python build.py --dry-run # показать команду сборки без запуска
 ```
+
+Результат:
+
+- macOS — `dist/DeeplinkRunner.app`;
+- Windows — `dist/DeeplinkRunner/DeeplinkRunner.exe` (`--onefile` — `dist/DeeplinkRunner.exe`);
+- Linux — `dist/DeeplinkRunner/` (`--onefile` — `dist/DeeplinkRunner`).
+
+Иконка подхватывается из `assets/icon.icns` (macOS), `assets/icon.ico`
+(Windows) или `assets/icon.png` (Linux), либо задаётся через `--icon`.
+Бандл macOS не подписан: для распространения его нужно подписать и
+нотаризовать, иначе Gatekeeper заблокирует запуск.
