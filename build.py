@@ -166,6 +166,10 @@ def build_command(args, icon):
         cmd.append("--clean")
     if icon:
         cmd.extend(["--icon", str(icon)])
+    # PNG нужен приложению в рантайме для иконки окна (resource_path).
+    runtime_icon = ROOT / "assets" / "icon.png"
+    if runtime_icon.is_file():
+        cmd.extend(["--add-data", "%s%sassets" % (runtime_icon, os.pathsep)])
     if sys.platform == "darwin":
         cmd.extend(["--osx-bundle-identifier", "org.deeplinkrunner.app"])
     cmd.append(str(ENTRY))

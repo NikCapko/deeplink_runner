@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from PySide6.QtCore import QSettings, QSize, Qt, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -106,6 +107,17 @@ ADB_PATH = resolve_adb()
 DATA_FILE = os.environ.get("DEEPLINK_RUNNER_DATA_FILE") or os.path.join(
     get_app_data_dir(), "deeplinks.json"
 )
+
+
+def resource_path(relative_path):
+    """Путь к ресурсу и из исходников, и из собранного PyInstaller бандла."""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, relative_path)
+
+
+def app_icon():
+    icon_path = resource_path(os.path.join("assets", "icon.png"))
+    return QIcon(icon_path) if os.path.isfile(icon_path) else QIcon()
 
 
 def load_theme_mode():
@@ -1140,6 +1152,9 @@ class DeeplinkLauncher(QMainWindow):
 # ---------- Run ----------
 def main():
     app = QApplication(sys.argv)
+    icon = app_icon()
+    if not icon.isNull():
+        app.setWindowIcon(icon)
 
     theme_mode = load_theme_mode()
     apply_theme(app, theme_mode)

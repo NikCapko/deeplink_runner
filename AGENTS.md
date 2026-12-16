@@ -24,6 +24,11 @@ theme.py               # палитры, QPalette и QSS тем VS Code Dark+/Li
 build.py               # сборка через PyInstaller под macOS/Windows/Linux
 requirements.txt       # зависимости (PySide6)
 README.md              # описание и инструкции для пользователя
+assets/icon.svg        # исходник иконки приложения
+assets/icon.png        # иконка 1024x1024 (Linux, иконка окна)
+assets/icon.icns       # иконка macOS (генерируется из SVG)
+assets/icon.ico        # иконка Windows (генерируется из SVG)
+tools/make_icons.py    # регенерация PNG/ICNS/ICO из assets/icon.svg
 sample/preview_dark.png  # скриншот интерфейса, тёмная тема (обновляйте при заметных изменениях UI)
 sample/preview_light.png # скриншот интерфейса, светлая тема
 ```
@@ -67,6 +72,10 @@ print('OK')
   `DeeplinkRunner`). Для акцентной кнопки используйте `setObjectName("primaryButton")`,
   для опасного действия — `setObjectName("dangerButton")`,
   для приглушённого текста — `setObjectName("mutedLabel")`.
+- **Иконки**: источник истины — `assets/icon.svg`. Не правьте
+  `icon.png/.icns/.ico` руками, а перегенерируйте: `python tools/make_icons.py`.
+  Иконка окна берётся через `app_icon()`/`resource_path()`; в собранный бандл
+  PNG попадает через `--add-data` в `build.py`.
 - **UI-тексты** — на русском, в стиле существующих.
 - **Данные**: `deeplinks.json` в системной папке приложения (см. `get_app_data_dir()`).
   Ключ `APP_NAME` менять нельзя — это сломает доступ к уже сохранённым данным.

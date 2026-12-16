@@ -96,5 +96,11 @@ python build.py --dry-run # показать команду сборки без 
 
 Иконка подхватывается из `assets/icon.icns` (macOS), `assets/icon.ico`
 (Windows) или `assets/icon.png` (Linux), либо задаётся через `--icon`.
+Исходник — `assets/icon.svg`; после его изменения перегенерируйте форматы:
+
+```bash
+python tools/make_icons.py
+```
+
 Бандл macOS не подписан: для распространения его нужно подписать и
 нотаризовать, иначе Gatekeeper заблокирует запуск.
