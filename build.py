@@ -209,6 +209,8 @@ def print_platform_notes(artifact):
         print("Linux: при необходимости выдайте права на запуск:")
         if artifact and artifact.is_file():
             print("  chmod +x %s" % artifact)
+        print("Установка бинарника, иконок и пункта меню в ~/.local:")
+        print("  %s tools/install_linux.py" % sys.executable)
 
 
 def make_zip(artifact, name):

@@ -2,9 +2,11 @@
 """Генерирует иконки приложения из assets/icon.svg.
 
 Создаёт:
-  assets/icon.png   1024x1024 — Linux и иконка окна
+  assets/icon.png   1024x1024 — иконка окна
   assets/icon.icns  macOS (через iconutil, только на macOS)
   assets/icon.ico   Windows (многоразмерный, PNG-сжатие)
+  assets/icons/hicolor/<size>/apps/deeplink-runner.png
+                    набор для установки на Linux (тема иконок hicolor)
 
 Запуск:
   python tools/make_icons.py
@@ -30,6 +32,11 @@ SVG_PATH = ROOT / "assets" / "icon.svg"
 PNG_PATH = ROOT / "assets" / "icon.png"
 ICNS_PATH = ROOT / "assets" / "icon.icns"
 ICO_PATH = ROOT / "assets" / "icon.ico"
+HICOLOR_DIR = ROOT / "assets" / "icons" / "hicolor"
+
+# Linux: имена совпадают с Icon= и именем файла .desktop из packaging/linux.
+LINUX_ICON_NAME = "deeplink-runner"
+LINUX_SIZES = (16, 22, 24, 32, 48, 64, 96, 128, 256, 512)
 
 # macOS-иконки по гайдлайнам Apple занимают не весь холст 1024, а ~824 px.
 MACOS_MARGIN_RATIO = 100 / 1024
@@ -121,6 +128,19 @@ def write_icns(svg, path):
         )
 
 
+def write_linux_icons(svg):
+    """Раскладывает PNG по каталогам темы hicolor для установки на Linux."""
+    for size in LINUX_SIZES:
+        target = (
+            HICOLOR_DIR
+            / ("%dx%d" % (size, size))
+            / "apps"
+            / ("%s.png" % LINUX_ICON_NAME)
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        render(svg, size).save(str(target), "PNG")
+
+
 def main():
     if not SVG_PATH.is_file():
         sys.exit(f"Не найден исходник иконки: {SVG_PATH}")
@@ -138,6 +158,12 @@ def main():
     write_icns(svg, ICNS_PATH)
     if ICNS_PATH.is_file():
         print(f"ICNS: {ICNS_PATH}")
+
+    write_linux_icons(svg)
+    print(
+        "Linux: %s (%s px)"
+        % (HICOLOR_DIR, ", ".join(str(size) for size in LINUX_SIZES))
+    )
 
 
 if __name__ == "__main__":

@@ -102,5 +102,25 @@ python build.py --dry-run # показать команду сборки без 
 python tools/make_icons.py
 ```
 
+Скрипт также раскладывает PNG по размерам в `assets/icons/hicolor/` —
+это набор для установки на Linux.
+
+### Установка на Linux
+
+Кроме бинарника, для меню нужны иконки темы hicolor и `.desktop`-файл.
+Скрипт установки копирует программу в `~/.local/bin`, иконки — в
+`~/.local/share/icons/hicolor`, пункт меню — в
+`~/.local/share/applications`, после чего обновляет кэши:
+
+```bash
+python tools/install_linux.py                 # dist/DeeplinkRunner → ~/.local
+python tools/install_linux.py --app ~/bin/my_build
+python tools/install_linux.py --prefix /usr/local
+python tools/install_linux.py --uninstall
+```
+
+Шаблон пункта меню лежит в `packaging/linux/deeplink-runner.desktop`;
+при установке в `Exec=`/`TryExec=` подставляется полный путь к бинарнику.
+
 Бандл macOS не подписан: для распространения его нужно подписать и
 нотаризовать, иначе Gatekeeper заблокирует запуск.

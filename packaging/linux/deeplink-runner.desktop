@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Deeplink Runner
+GenericName=Android Deeplink Launcher
+Comment=Запуск Android deeplink'ов через ADB
+Exec=DeeplinkRunner
+TryExec=DeeplinkRunner
+Icon=deeplink-runner
+Terminal=false
+Categories=Development;
+Keywords=android;adb;deeplink;deep link;
+StartupNotify=true
+StartupWMClass=deeplink-runner

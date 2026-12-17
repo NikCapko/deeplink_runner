@@ -1152,6 +1152,10 @@ class DeeplinkLauncher(QMainWindow):
 # ---------- Run ----------
 def main():
     app = QApplication(sys.argv)
+    if sys.platform.startswith("linux"):
+        # Совпадает с именем packaging/linux/deeplink-runner.desktop:
+        # нужно для сопоставления окна с .desktop и иконкой в меню/Wayland.
+        app.setDesktopFileName("deeplink-runner")
     icon = app_icon()
     if not icon.isNull():
         app.setWindowIcon(icon)
